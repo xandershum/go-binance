@@ -1068,6 +1068,55 @@ type IsolatedMarginAllPair struct {
 	IsSellAllowed bool   `json:"isSellAllowed"`
 }
 
+// GetCrossMarginDataService get Cross Margin Data
+type GetCrossMarginDataService struct {
+	c        *Client
+	vipLevel int
+	coin     string
+}
+
+// VipLevel set vipLevel
+func (s *GetCrossMarginDataService) VipLevel(vipLevel int) *GetCrossMarginDataService {
+	s.vipLevel = vipLevel
+	return s
+}
+
+// Coin set coin
+func (s *GetCrossMarginDataService) Coin(coin string) *GetCrossMarginDataService {
+	s.coin = coin
+	return s
+}
+
+// Do send request
+func (s *GetCrossMarginDataService) Do(ctx context.Context, opts ...RequestOption) (res []*CrossMarginData, err error) {
+	r := &request{
+		method:   http.MethodGet,
+		endpoint: "/sapi/v1/margin/crossMarginData",
+		secType:  secTypeSigned,
+	}
+	data, err := s.c.callAPI(ctx, r, opts...)
+	if err != nil {
+		return []*CrossMarginData{}, err
+	}
+	res = make([]*CrossMarginData, 0)
+	err = json.Unmarshal(data, &res)
+	if err != nil {
+		return []*CrossMarginData{}, err
+	}
+	return res, nil
+}
+
+type CrossMarginData struct {
+	VipLevel        int      `json:"vipLevel"`
+	Coin            string   `json:"coin"`
+	TransferIn      bool     `json:"transferIn"`
+	Borrowable      bool     `json:"borrowable"`
+	DailyInterest   string   `json:"dailyInterest"`
+	YearlyInterest  string   `json:"yearlyInterest"`
+	BorrowLimit     string   `json:"borrowLimit"`
+	MarginablePairs []string `json:"marginablePairs"`
+}
+
 // IsolatedMarginTransferService transfer assets between spot and isolated margin.
 type IsolatedMarginTransferService struct {
 	c *Client

@@ -499,6 +499,54 @@ func (s *ManagedSubAccountAssetsService) Do(ctx context.Context, opts ...Request
 	return res, nil
 }
 
+// SubToMasterService transfer to master account
+type SubToMasterService struct {
+	c      *Client
+	asset  string
+	amount float64
+}
+
+// Asset set asset
+func (s *SubToMasterService) Asset(asset string) *SubToMasterService {
+	s.asset = asset
+	return s
+}
+
+// Amount set amount
+func (s *SubToMasterService) Amount(amount float64) *SubToMasterService {
+	s.amount = amount
+	return s
+}
+
+// Do send request
+func (s *SubToMasterService) Do(ctx context.Context, opts ...RequestOption) (res *SubToMasterResponse, err error) {
+	r := &request{
+		method:   "POST",
+		endpoint: "/sapi/v1/sub-account/transfer/subToMaster",
+		secType:  secTypeSigned,
+	}
+	m := params{
+		"asset":  s.asset,
+		"amount": s.amount,
+	}
+	r.setParams(m)
+	data, err := s.c.callAPI(ctx, r, opts...)
+	if err != nil {
+		return nil, err
+	}
+	res = &SubToMasterResponse{}
+	err = json.Unmarshal(data, res)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// SubToMasterResponse define transfer to master account response
+type SubToMasterResponse struct {
+	TxnID int64 `json:"txnId"`
+}
+
 // SubAccountFuturesAccountService Get Detail on Sub-account's Futures Account (For Master Account)
 // https://binance-docs.github.io/apidocs/spot/en/#get-detail-on-sub-account-39-s-futures-account-for-master-account
 type SubAccountFuturesAccountService struct {

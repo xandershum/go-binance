@@ -828,6 +828,11 @@ func (c *Client) NewTransferToSubAccountService() *TransferToSubAccountService {
 	return &TransferToSubAccountService{c: c}
 }
 
+// NewSubToMasterServiceService sub to master account service
+func (c *Client) NewSubToMasterServiceService() *SubToMasterService {
+	return &SubToMasterService{c: c}
+}
+
 // NewSubaccountAssetsService init list subaccount assets
 func (c *Client) NewSubaccountAssetsService() *SubaccountAssetsService {
 	return &SubaccountAssetsService{c: c}
@@ -916,6 +921,11 @@ func (c *Client) NewStakingProductPositionService() *StakingProductPositionServi
 // NewStakingHistoryService init the staking history service
 func (c *Client) NewStakingHistoryService() *StakingHistoryService {
 	return &StakingHistoryService{c: c}
+}
+
+// NewGetCrossMarginDataService init the Cross Margin Data Service
+func (c *Client) NewGetCrossMarginDataService() *GetCrossMarginDataService {
+	return &GetCrossMarginDataService{c: c}
 }
 
 // NewGetAllLiquidityPoolService init the get all swap pool service
@@ -1026,4 +1036,14 @@ func (c *Client) NewSubAccountFuturesSummaryV1Service() *SubAccountFuturesSummar
 // NewSubAccountFuturesTransferV1Service Futures Transfer for Sub-account (For Master Account)
 func (c *Client) NewSubAccountFuturesTransferV1Service() *SubAccountFuturesTransferV1Service {
 	return &SubAccountFuturesTransferV1Service{c: c}
+}
+
+// NewConvertSendQuoteService Request a quote for the requested token pairs
+func (c *Client) NewConvertSendQuoteService() *ConvertSendQuoteService {
+	return &ConvertSendQuoteService{c: c}
+}
+
+// NewConvertAcceptQuoteService Accept a quote for the requested quoteId
+func (c *Client) NewConvertAcceptQuoteService() *ConvertAcceptQuoteService {
+	return &ConvertAcceptQuoteService{c: c}
 }
