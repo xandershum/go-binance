@@ -785,8 +785,6 @@ func (s *websocketServiceTestSuite) assertUserDataEvent(e, a *WsUserDataEvent) {
 	r := s.r()
 	r.Equal(e.Event, a.Event, "Event")
 	r.Equal(e.Time, a.Time, "Time")
-	r.Equal(e.TransactionTime, a.TransactionTime, "TransactionTime")
-	r.Equal(e.AccountUpdateTime, a.AccountUpdateTime, "AccountUpdateTime")
 	for i, e := range e.AccountUpdate.WsAccountUpdates {
 		a := a.AccountUpdate.WsAccountUpdates[i]
 		s.assertAccountUpdate(&e, &a)
@@ -825,10 +823,10 @@ func (s *websocketServiceTestSuite) TestWsUserDataServeAccountUpdate() {
 	   ]
 	}`)
 	expectedEvent := &WsUserDataEvent{
-		Event:             "outboundAccountPosition",
-		Time:              1629771130464,
-		AccountUpdateTime: 1629771130463,
+		Event: "outboundAccountPosition",
+		Time:  1629771130464,
 		AccountUpdate: WsAccountUpdateList{
+			1629771130463,
 			[]WsAccountUpdate{
 				{
 					"LTC",
@@ -877,9 +875,8 @@ func (s *websocketServiceTestSuite) TestWsUserDataServeOrderUpdate() {
 	   "Q":"0.00000000"
 	}`)
 	expectedEvent := &WsUserDataEvent{
-		Event:           "executionReport",
-		Time:            1629771130464,
-		TransactionTime: 1629771130463,
+		Event: "executionReport",
+		Time:  1629771130464,
 		OrderUpdate: WsOrderUpdate{
 			Symbol:            "LTCUSDT",
 			ClientOrderId:     "MRx05dQCeTigiV1u1rfhUs",
