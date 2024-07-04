@@ -2,9 +2,10 @@ package futures
 
 import (
 	"context"
+	"github.com/adshao/go-binance/v2/common"
+	"strconv"
 	"testing"
 
-	"github.com/adshao/go-binance/v2/common"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -69,16 +70,16 @@ func (s *orderServiceTestSuite) TestCreateOrder() {
 			"timeInForce":      timeInForce,
 			"positionSide":     positionSide,
 			"quantity":         quantity,
-			"reduceOnly":       reduceOnly,
+			"reduceOnly":       strconv.FormatBool(reduceOnly),
 			"price":            price,
 			"newClientOrderId": newClientOrderID,
 			"stopPrice":        stopPrice,
 			"workingType":      workingType,
 			"activationPrice":  activationPrice,
 			"callbackRate":     callbackRate,
-			"priceProtect":     priceProtect,
+			"priceProtect":     strconv.FormatBool(priceProtect),
 			"newOrderRespType": newOrderResponseType,
-			"closePosition":    closePosition,
+			"closePosition":    strconv.FormatBool(closePosition),
 		})
 		s.assertRequestEqual(e, r)
 	})
@@ -665,30 +666,33 @@ func (s *orderServiceTestSuite) TestCreateBatchOrders() {
 		N: 3,
 		Orders: []*Order{
 			{
-				Symbol:           "BTCUSDT",
-				OrderID:          22542179,
-				ClientOrderID:    "testOrder",
-				Price:            "100",
-				ReduceOnly:       false,
-				OrigQuantity:     "10",
-				ExecutedQuantity: "0",
-				CumQuantity:      "0",
-				CumQuote:         "0",
-				Status:           "NEW",
-				TimeInForce:      "GTC",
-				Type:             "TRAILING_STOP_MARKET",
-				Side:             "BUY",
-				StopPrice:        "9300",
-				Time:             0,
-				UpdateTime:       1566818724722,
-				WorkingType:      "CONTRACT_PRICE",
-				ActivatePrice:    "9020",
-				PriceRate:        "0.3",
-				AvgPrice:         "0.00000",
-				OrigType:         "TRAILING_STOP_MARKET",
-				PositionSide:     "SHORT",
-				PriceProtect:     false,
-				ClosePosition:    false,
+				Symbol:                  "BTCUSDT",
+				OrderID:                 22542179,
+				ClientOrderID:           "testOrder",
+				Price:                   "100",
+				ReduceOnly:              false,
+				OrigQuantity:            "10",
+				ExecutedQuantity:        "0",
+				CumQuantity:             "0",
+				CumQuote:                "0",
+				Status:                  "NEW",
+				TimeInForce:             "GTC",
+				Type:                    "TRAILING_STOP_MARKET",
+				Side:                    "BUY",
+				StopPrice:               "9300",
+				Time:                    0,
+				UpdateTime:              1566818724722,
+				WorkingType:             "CONTRACT_PRICE",
+				ActivatePrice:           "9020",
+				PriceRate:               "0.3",
+				AvgPrice:                "0.00000",
+				OrigType:                "TRAILING_STOP_MARKET",
+				PositionSide:            "SHORT",
+				PriceProtect:            false,
+				ClosePosition:           false,
+				PriceMatch:              "NONE",
+				SelfTradePreventionMode: "NONE",
+				GoodTillDate:            0,
 			},
 		},
 		Errors: []error{
