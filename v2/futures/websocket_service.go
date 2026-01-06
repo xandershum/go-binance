@@ -4,27 +4,36 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bitly/go-simplejson"
+	"github.com/gorilla/websocket"
 )
 
 // Endpoints
-const (
-	baseWsMainUrl          = "wss://fstream.binance.com/ws"
-	baseWsTestnetUrl       = "wss://stream.binancefuture.com/ws"
-	baseCombinedMainURL    = "wss://fstream.binance.com/stream?streams="
-	baseCombinedTestnetURL = "wss://stream.binancefuture.com/stream?streams="
+var (
+	BaseWsMainUrl          = "wss://fstream.binance.com/ws"
+	BaseWsTestnetUrl       = "wss://stream.binancefuture.com/ws"
+	BaseCombinedMainURL    = "wss://fstream.binance.com/stream?streams="
+	BaseCombinedTestnetURL = "wss://stream.binancefuture.com/stream?streams="
+	BaseWsApiMainURL       = "wss://ws-fapi.binance.com/ws-fapi/v1"
+	BaseWsApiTestnetURL    = "wss://testnet.binancefuture.com/ws-fapi/v1"
 )
 
 var (
 	// WebsocketTimeout is an interval for sending ping/pong messages if WebsocketKeepalive is enabled
-	WebsocketTimeout = time.Second * 60
+	WebsocketTimeout = time.Second * 600
+	// WebsocketPongTimeout is an interval for sending a PONG frame in response to PING frame from server
+	WebsocketPongTimeout = time.Second * 10
 	// WebsocketKeepalive enables sending ping/pong messages to check the connection stability
-	WebsocketKeepalive = false
+	WebsocketKeepalive = true
 	// UseTestnet switch all the WS streams from production to the testnet
 	UseTestnet = false
-	ProxyUrl   = ""
+	// WebsocketTimeoutReadWriteConnection is an interval for sending ping/pong messages if WebsocketKeepalive is enabled
+	// using for websocket API (read/write)
+	WebsocketTimeoutReadWriteConnection = time.Second * 10
+	ProxyUrl                            = ""
 )
 
 func getWsProxyUrl() *string {
@@ -41,17 +50,17 @@ func SetWsProxyUrl(url string) {
 // getWsEndpoint return the base endpoint of the WS according the UseTestnet flag
 func getWsEndpoint() string {
 	if UseTestnet {
-		return baseWsTestnetUrl
+		return BaseWsTestnetUrl
 	}
-	return baseWsMainUrl
+	return BaseWsMainUrl
 }
 
 // getCombinedEndpoint return the base endpoint of the combined stream according the UseTestnet flag
 func getCombinedEndpoint() string {
 	if UseTestnet {
-		return baseCombinedTestnetURL
+		return BaseCombinedTestnetURL
 	}
-	return baseCombinedMainURL
+	return BaseCombinedMainURL
 }
 
 // WsAggTradeEvent define websocket aggTrde event.
@@ -353,6 +362,43 @@ func WsCombinedKlineServe(symbolIntervalPair map[string]string, handler WsKlineH
 	return wsServe(cfg, wsHandler, errHandler)
 }
 
+// WsCombinedKlineServeMultiInterval is similar to WsCombinedKlineServe, but it supports multiple intervals per symbol
+func WsCombinedKlineServeMultiInterval(symbolIntervals map[string][]string, handler WsKlineHandler, errHandler ErrHandler) (doneC, stopC chan struct{}, err error) {
+	endpoint := getCombinedEndpoint()
+	for symbol, intervals := range symbolIntervals {
+		for _, interval := range intervals {
+			endpoint += fmt.Sprintf("%s@kline_%s", strings.ToLower(symbol), interval) + "/"
+		}
+	}
+	endpoint = endpoint[:len(endpoint)-1]
+	cfg := newWsConfig(endpoint)
+	wsHandler := func(message []byte) {
+		j, err := newJSON(message)
+		if err != nil {
+			errHandler(err)
+			return
+		}
+
+		stream := j.Get("stream").MustString()
+		data := j.Get("data").MustMap()
+
+		symbol := strings.Split(stream, "@")[0]
+
+		jsonData, _ := json.Marshal(data)
+
+		event := new(WsKlineEvent)
+		err = json.Unmarshal(jsonData, event)
+		if err != nil {
+			errHandler(err)
+			return
+		}
+		event.Symbol = strings.ToUpper(symbol)
+
+		handler(event)
+	}
+	return wsServe(cfg, wsHandler, errHandler)
+}
+
 // WsContinuousKlineEvent define websocket continuous kline event
 type WsContinuousKlineEvent struct {
 	Event        string            `json:"e"`
@@ -572,6 +618,11 @@ type WsBookTickerEvent struct {
 	BestAskQty      string `json:"A"`
 }
 
+type WsCombinedBookTickerEvent struct {
+	Data   *WsBookTickerEvent `json:"data"`
+	Stream string             `json:"stream"`
+}
+
 // WsBookTickerHandler handle websocket that pushes updates to the best bid or ask price or quantity in real-time for a specified symbol.
 type WsBookTickerHandler func(event *WsBookTickerEvent)
 
@@ -587,6 +638,25 @@ func WsBookTickerServe(symbol string, handler WsBookTickerHandler, errHandler Er
 			return
 		}
 		handler(event)
+	}
+	return wsServe(cfg, wsHandler, errHandler)
+}
+
+func WsCombinedBookTickerServe(symbols []string, handler WsBookTickerHandler, errHandler ErrHandler) (doneC, stopC chan struct{}, err error) {
+	endpoint := getCombinedEndpoint()
+	for _, s := range symbols {
+		endpoint += fmt.Sprintf("%s@bookTicker", strings.ToLower(s)) + "/"
+	}
+	endpoint = endpoint[:len(endpoint)-1]
+	cfg := newWsConfig(endpoint)
+	wsHandler := func(message []byte) {
+		event := new(WsCombinedBookTickerEvent)
+		err := json.Unmarshal(message, event)
+		if err != nil {
+			errHandler(err)
+			return
+		}
+		handler(event.Data)
 	}
 	return wsServe(cfg, wsHandler, errHandler)
 }
@@ -726,19 +796,19 @@ func WsCombinedDepthServe(symbolLevels map[string]string, handler WsDepthHandler
 		event.FirstUpdateID, _ = data["U"].(json.Number).Int64()
 		event.LastUpdateID, _ = data["u"].(json.Number).Int64()
 		event.PrevLastUpdateID, _ = data["pu"].(json.Number).Int64()
-		bidsLen := len(data["b"].([]interface{}))
+		bidsLen := len(data["b"].([]any))
 		event.Bids = make([]Bid, bidsLen)
 		for i := 0; i < bidsLen; i++ {
-			item := data["b"].([]interface{})[i].([]interface{})
+			item := data["b"].([]any)[i].([]any)
 			event.Bids[i] = Bid{
 				Price:    item[0].(string),
 				Quantity: item[1].(string),
 			}
 		}
-		asksLen := len(data["a"].([]interface{}))
+		asksLen := len(data["a"].([]any))
 		event.Asks = make([]Ask, asksLen)
 		for i := 0; i < asksLen; i++ {
-			item := data["a"].([]interface{})[i].([]interface{})
+			item := data["a"].([]any)[i].([]any)
 			event.Asks[i] = Ask{
 				Price:    item[0].(string),
 				Quantity: item[1].(string),
@@ -772,19 +842,19 @@ func WsCombinedDiffDepthServe(symbols []string, handler WsDepthHandler, errHandl
 		event.FirstUpdateID, _ = data["U"].(json.Number).Int64()
 		event.LastUpdateID, _ = data["u"].(json.Number).Int64()
 		event.PrevLastUpdateID, _ = data["pu"].(json.Number).Int64()
-		bidsLen := len(data["b"].([]interface{}))
+		bidsLen := len(data["b"].([]any))
 		event.Bids = make([]Bid, bidsLen)
 		for i := 0; i < bidsLen; i++ {
-			item := data["b"].([]interface{})[i].([]interface{})
+			item := data["b"].([]any)[i].([]any)
 			event.Bids[i] = Bid{
 				Price:    item[0].(string),
 				Quantity: item[1].(string),
 			}
 		}
-		asksLen := len(data["a"].([]interface{}))
+		asksLen := len(data["a"].([]any))
 		event.Asks = make([]Ask, asksLen)
 		for i := 0; i < asksLen; i++ {
-			item := data["a"].([]interface{})[i].([]interface{})
+			item := data["a"].([]any)[i].([]any)
 			event.Asks[i] = Ask{
 				Price:    item[0].(string),
 				Quantity: item[1].(string),
@@ -971,51 +1041,367 @@ func WsCompositiveIndexServe(symbol string, handler WsCompositeIndexHandler, err
 
 // WsUserDataEvent define user data event
 type WsUserDataEvent struct {
-	Event               UserDataEventType     `json:"e"`
-	Time                int64                 `json:"E"`
-	CrossWalletBalance  string                `json:"cw"`
-	MarginCallPositions []WsPosition          `json:"p"`
-	TransactionTime     int64                 `json:"T"`
-	AccountUpdate       WsAccountUpdate       `json:"a"`
-	OrderTradeUpdate    WsOrderTradeUpdate    `json:"o"`
-	AccountConfigUpdate WsAccountConfigUpdate `json:"ac"`
+	Event           UserDataEventType `json:"e"`
+	Time            int64             `json:"E"`
+	TransactionTime int64             `json:"T"`
+
+	// listenKeyExpired only have Event and Time
+	//
+
+	// MARGIN_CALL
+	WsUserDataMarginCall
+
+	// ACCOUNT_UPDATE
+	WsUserDataAccountUpdate
+
+	// ORDER_TRADE_UPDATE
+	WsUserDataOrderTradeUpdate
+
+	// ACCOUNT_CONFIG_UPDATE
+	WsUserDataAccountConfigUpdate
+
+	// TRADE_LITE
+	WsUserDataTradeLite
+
+	// CONDITIONAL_ORDER_TRIGGER_REJECT
+	WsUserDataConditionalOrderTriggerReject
+
+	// ALGO_UPDATE
+	WsUserDataAlgoUpdate
 }
 
-func (e *WsUserDataEvent) UnmarshalJSON(data []byte) error {
-	var tmp struct {
-		Event               UserDataEventType     `json:"e"`
-		Time                interface{}           `json:"E"`
-		CrossWalletBalance  string                `json:"cw"`
-		MarginCallPositions []WsPosition          `json:"p"`
-		TransactionTime     int64                 `json:"T"`
-		AccountUpdate       WsAccountUpdate       `json:"a"`
-		OrderTradeUpdate    WsOrderTradeUpdate    `json:"o"`
-		AccountConfigUpdate WsAccountConfigUpdate `json:"ac"`
+type WsUserDataAlgoUpdate struct {
+	AlgoUpdate WsAlgoUpdate
+}
+
+type WsAlgoUpdate struct {
+	ClientAlgoID     string              `json:"caid"` // Client Algo Id
+	AlgoID           int64               `json:"aid"`  // Algo Id
+	AlgoType         OrderAlgoType       `json:"at"`   // Algo Type
+	OrderType        AlgoOrderType       `json:"o"`    // Order Type
+	Symbol           string              `json:"s"`    // Symbol
+	Side             SideType            `json:"S"`    // Side
+	PositionSide     PositionSideType    `json:"ps"`   // Position Side
+	TimeInForce      TimeInForceType     `json:"f"`    // Time in force
+	Quantity         string              `json:"q"`    // quantity
+	AlgoStatus       AlgoOrderStatusType `json:"X"`    // Algo status
+	OrderID          string              `json:"ai"`   // order id
+	AvgPrice         string              `json:"ap"`   // avg fill price in matching engine, only display when order is triggered and placed in matching engine
+	ExecutedQuantity string              `json:"aq"`   // executed quantity in matching engine, only display when order is triggered and placed in matching engine
+	ActualOrderType  string              `json:"act"`  // actual order type in matching engine, only display when order is triggered and placed in matching engine
+	TriggerPrice     string              `json:"tp"`   // Trigger price
+	OrderPrice       string              `json:"p"`    // Order Price
+	STPMode          string              `json:"V"`    // STP mode
+	WorkingType      WorkingType         `json:"wt"`   // Working type
+	PriceMatchMode   string              `json:"pm"`   // Price match mode
+	CloseAll         bool                `json:"cp"`   // If Close-All
+	PriceProtection  bool                `json:"pP"`   // If price protection is turned on
+	ReduceOnly       bool                `json:"R"`    // Is this reduce only
+	TriggerTime      int64               `json:"tt"`   // Trigger time
+	GoodTillTime     int64               `json:"gtd"`  // good till time for GTD time in force
+	FailedReason     string              `json:"rm"`   // algo order failed reason
+}
+
+func (w *WsAlgoUpdate) fromSimpleJson(j *simplejson.Json) (err error) {
+	// Helper function to safely get string values
+	getString := func(key string) (string, error) {
+		if v, ok := j.CheckGet(key); ok {
+			return v.String()
+		}
+		return "", nil
 	}
-	if err := json.Unmarshal(data, &tmp); err != nil {
+
+	// Helper function to safely get int64 values
+	getInt64 := func(key string) (int64, error) {
+		if v, ok := j.CheckGet(key); ok {
+			return v.Int64()
+		}
+		return 0, nil
+	}
+
+	// Helper function to safely get bool values
+	getBool := func(key string) (bool, error) {
+		if v, ok := j.CheckGet(key); ok {
+			return v.Bool()
+		}
+		return false, nil
+	}
+
+	// Get string values
+	if w.ClientAlgoID, err = getString("caid"); err != nil {
 		return err
 	}
 
-	e.Event = tmp.Event
-	switch v := tmp.Time.(type) {
-	case float64:
-		e.Time = int64(v)
-	case string:
-		parsedTime, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return err
-		}
-		e.Time = parsedTime
-	default:
-		return fmt.Errorf("unexpected type for E: %T", tmp.Time)
+	if at, err := getString("at"); err != nil {
+		return err
+	} else {
+		w.AlgoType = OrderAlgoType(at)
 	}
-	e.CrossWalletBalance = tmp.CrossWalletBalance
-	e.MarginCallPositions = tmp.MarginCallPositions
-	e.TransactionTime = tmp.TransactionTime
-	e.AccountUpdate = tmp.AccountUpdate
-	e.OrderTradeUpdate = tmp.OrderTradeUpdate
-	e.AccountConfigUpdate = tmp.AccountConfigUpdate
+
+	if ot, err := getString("o"); err != nil {
+		return err
+	} else {
+		w.OrderType = AlgoOrderType(ot)
+	}
+
+	if w.Symbol, err = getString("s"); err != nil {
+		return err
+	}
+
+	if s, err := getString("S"); err != nil {
+		return err
+	} else {
+		w.Side = SideType(s)
+	}
+
+	if ps, err := getString("ps"); err != nil {
+		return err
+	} else {
+		w.PositionSide = PositionSideType(ps)
+	}
+
+	if f, err := getString("f"); err != nil {
+		return err
+	} else {
+		w.TimeInForce = TimeInForceType(f)
+	}
+
+	if w.Quantity, err = getString("q"); err != nil {
+		return err
+	}
+
+	if x, err := getString("X"); err != nil {
+		return err
+	} else {
+		w.AlgoStatus = AlgoOrderStatusType(x)
+	}
+
+	if w.OrderID, err = getString("ai"); err != nil {
+		return err
+	}
+
+	if w.AvgPrice, err = getString("ap"); err != nil {
+		return err
+	}
+
+	if w.ExecutedQuantity, err = getString("aq"); err != nil {
+		return err
+	}
+
+	if w.ActualOrderType, err = getString("act"); err != nil {
+		return err
+	}
+
+	if w.TriggerPrice, err = getString("tp"); err != nil {
+		return err
+	}
+
+	if w.OrderPrice, err = getString("p"); err != nil {
+		return err
+	}
+
+	if w.STPMode, err = getString("V"); err != nil {
+		return err
+	}
+
+	if wt, err := getString("wt"); err != nil {
+		return err
+	} else {
+		w.WorkingType = WorkingType(wt)
+	}
+
+	if w.PriceMatchMode, err = getString("pm"); err != nil {
+		return err
+	}
+
+	if w.FailedReason, err = getString("rm"); err != nil {
+		return err
+	}
+
+	// Get bool values
+	if w.CloseAll, err = getBool("cp"); err != nil {
+		return err
+	}
+
+	if w.PriceProtection, err = getBool("pP"); err != nil {
+		return err
+	}
+
+	if w.ReduceOnly, err = getBool("R"); err != nil {
+		return err
+	}
+
+	// Get int64 values
+	if w.AlgoID, err = getInt64("aid"); err != nil {
+		return err
+	}
+
+	if w.TriggerTime, err = getInt64("tt"); err != nil {
+		return err
+	}
+
+	if w.GoodTillTime, err = getInt64("gtd"); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+func (w *WsUserDataAlgoUpdate) fromSimpleJson(j *simplejson.Json) (err error) {
+	return w.AlgoUpdate.fromSimpleJson(j.Get("o"))
+}
+
+type WsUserDataAccountConfigUpdate struct {
+	AccountConfigUpdate WsAccountConfigUpdate `json:"ac"`
+}
+
+type WsUserDataAccountUpdate struct {
+	AccountUpdate WsAccountUpdate `json:"a"`
+}
+
+type WsUserDataMarginCall struct {
+	CrossWalletBalance  string       `json:"cw"`
+	MarginCallPositions []WsPosition `json:"p"`
+}
+
+type WsUserDataOrderTradeUpdate struct {
+	OrderTradeUpdate WsOrderTradeUpdate `json:"o"`
+}
+
+type WsUserDataTradeLite struct {
+	Symbol          string   `json:"s"`
+	OriginalQty     string   `json:"q"`
+	OriginalPrice   string   //`json:"p"`
+	IsMaker         bool     `json:"m"`
+	ClientOrderID   string   `json:"c"`
+	Side            SideType `json:"S"`
+	LastFilledPrice string   `json:"L"`
+	LastFilledQty   string   `json:"l"`
+	TradeID         int64    `json:"t"`
+	OrderID         int64    `json:"i"`
+}
+
+type WsUserDataConditionalOrderTriggerReject struct {
+	ConditionalOrderTriggerReject WsConditionalOrderTriggerReject `json:"or"`
+}
+
+func (w *WsUserDataTradeLite) fromSimpleJson(j *simplejson.Json) (err error) {
+	// Helper function to safely get string values
+	getString := func(key string) (string, error) {
+		if v, ok := j.CheckGet(key); ok {
+			return v.String()
+		}
+		return "", nil
+	}
+
+	// Helper function to safely get int64 values
+	getInt64 := func(key string) (int64, error) {
+		if v, ok := j.CheckGet(key); ok {
+			return v.Int64()
+		}
+		return 0, nil
+	}
+
+	// Helper function to safely get bool values
+	getBool := func(key string) (bool, error) {
+		if v, ok := j.CheckGet(key); ok {
+			return v.Bool()
+		}
+		return false, nil
+	}
+
+	// Get string values
+	if w.Symbol, err = getString("s"); err != nil {
+		return err
+	}
+
+	if w.OriginalQty, err = getString("q"); err != nil {
+		return err
+	}
+
+	if w.OriginalPrice, err = getString("p"); err != nil {
+		return err
+	}
+
+	// Get bool values
+	if w.IsMaker, err = getBool("m"); err != nil {
+		return err
+	}
+
+	if w.ClientOrderID, err = getString("c"); err != nil {
+		return err
+	}
+
+	if s, err := getString("S"); err != nil {
+		return err
+	} else {
+		w.Side = SideType(s)
+	}
+
+	if w.LastFilledPrice, err = getString("L"); err != nil {
+		return err
+	}
+
+	if w.LastFilledQty, err = getString("l"); err != nil {
+		return err
+	}
+
+	// Get int64 values
+	if w.TradeID, err = getInt64("t"); err != nil {
+		return err
+	}
+
+	if w.OrderID, err = getInt64("i"); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+type simpleJsonUnmarshal interface {
+	fromSimpleJson(j *simplejson.Json) (err error)
+}
+
+func (e *WsUserDataEvent) UnmarshalJSON(data []byte) error {
+	j, err := newJSON(data)
+	if err != nil {
+		return err
+	}
+	e.Event = UserDataEventType(j.Get("e").MustString())
+	e.Time = j.Get("E").MustInt64()
+	if v, ok := j.CheckGet("T"); ok {
+		e.TransactionTime = v.MustInt64()
+	}
+
+	// use standard json unmarshal for event types
+	eventMaps := map[UserDataEventType]any{
+		UserDataEventTypeMarginCall:                    &e.WsUserDataMarginCall,
+		UserDataEventTypeAccountUpdate:                 &e.WsUserDataAccountUpdate,
+		UserDataEventTypeOrderTradeUpdate:              &e.WsUserDataOrderTradeUpdate,
+		UserDataEventTypeAccountConfigUpdate:           &e.WsUserDataAccountConfigUpdate,
+		UserDataEventTypeConditionalOrderTriggerReject: &e.WsUserDataConditionalOrderTriggerReject,
+	}
+
+	// use simple json unmarshal for event types, The standard library is case insensitive.
+	simpleJsonTypes := map[UserDataEventType]simpleJsonUnmarshal{
+		UserDataEventTypeTradeLite:  &e.WsUserDataTradeLite,
+		UserDataEventTypeAlgoUpdate: &e.WsUserDataAlgoUpdate,
+	}
+
+	// ignore event types, No additional data
+	ignoreEventTypes := map[UserDataEventType]struct{}{
+		UserDataEventTypeListenKeyExpired: {},
+	}
+
+	if v, ok := eventMaps[e.Event]; ok {
+		return json.Unmarshal(data, v)
+	} else if v, ok := simpleJsonTypes[e.Event]; ok {
+		return v.fromSimpleJson(j)
+	} else if _, ok := ignoreEventTypes[e.Event]; ok {
+		return nil
+	}
+
+	return fmt.Errorf("unexpected event type: %v", e.Event)
 }
 
 // WsAccountUpdate define account update
@@ -1091,6 +1477,12 @@ type WsAccountConfigUpdate struct {
 	Leverage int64  `json:"l"`
 }
 
+type WsConditionalOrderTriggerReject struct {
+	Symbol       string `json:"s"`
+	OrderId      int64  `json:"i"`
+	RejectReason string `json:"r"`
+}
+
 // WsUserDataHandler handle WsUserDataEvent
 type WsUserDataHandler func(event *WsUserDataEvent)
 
@@ -1108,4 +1500,24 @@ func WsUserDataServe(listenKey string, handler WsUserDataHandler, errHandler Err
 		handler(event)
 	}
 	return wsServe(cfg, wsHandler, errHandler)
+}
+
+// WsApiInitReadWriteConn create and serve connection
+func WsApiInitReadWriteConn() (*websocket.Conn, error) {
+	cfg := newWsConfig(getWsApiEndpoint())
+	conn, err := WsGetReadWriteConnection(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	return conn, err
+}
+
+// getWsApiEndpoint return the base endpoint of the API WS according the UseTestnet flag
+func getWsApiEndpoint() string {
+	if UseTestnet {
+		return BaseWsApiTestnetURL
+	}
+
+	return BaseWsApiMainURL
 }
