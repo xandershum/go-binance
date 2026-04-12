@@ -1240,3 +1240,40 @@ func getWsApiEndpoint() string {
 	}
 	return BaseWsApiMainURL
 }
+
+type WsAvgPriceEvent struct {
+	Event            string `json:"e"`
+	Time             int64  `json:"E"`
+	Symbol           string `json:"s"`
+	AvgPriceInterval string `json:"i"`
+	AvgPrice         string `json:"w"`
+	TradeTime        int64  `json:"T"`
+}
+
+type WsAvgPriceHandler func(event *WsAvgPriceEvent)
+
+type WsCombinedAvgPriceEvent struct {
+	Data   *WsAvgPriceEvent `json:"data"`
+	Stream string           `json:"stream"`
+}
+
+func WsCombinedAvgPriceService(symbols []string, handler WsAvgPriceHandler, errHandler ErrHandler) (c *gorilla.Conn, doneC, stopC chan struct{}, err error) {
+	endpoint := getCombinedEndpoint()
+	for _, s := range symbols {
+		endpoint += fmt.Sprintf("%s@avgPrice", strings.ToLower(s)) + "/"
+	}
+	endpoint = endpoint[:len(endpoint)-1]
+	cfg := newWsConfig(endpoint)
+	wsHandler := func(message []byte) {
+		event := new(WsCombinedAvgPriceEvent)
+		err := json.Unmarshal(message, event)
+		if err != nil {
+			errHandler(err)
+			return
+		}
+		if event.Data != nil {
+			handler(event.Data)
+		}
+	}
+	return wsServe(cfg, wsHandler, errHandler)
+}
