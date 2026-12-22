@@ -36,51 +36,54 @@ const (
 // ---------- 行情 ----------
 
 type EquityExchangeInfo struct {
-	Timezone   string             `json:"timezone"`
-	ServerTime int64              `json:"serverTime"`
-	Symbols    []*EquitySymbol    `json:"symbols"`
-	RateLimits []*EquityRateLimit `json:"rateLimits,omitempty"`
-}
-
-type EquityRateLimit struct {
-	RateLimitType string `json:"rateLimitType"`
-	Interval      string `json:"interval"`
-	IntervalNum   int    `json:"intervalNum"`
-	Limit         int    `json:"limit"`
+	Timezone string          `json:"timezone"`
+	Symbols  []*EquitySymbol `json:"symbols"`
 }
 
 type EquitySymbol struct {
-	Symbol            string `json:"symbol"`
-	Status            string `json:"status"`
-	BaseAsset         string `json:"baseAsset"`
-	QuoteAsset        string `json:"quoteAsset"`
-	PricePrecision    int    `json:"pricePrecision"`
-	QuantityPrecision int    `json:"quantityPrecision"`
-	TickSize          string `json:"tickSize"`
-	LotSize           string `json:"lotSize"`
-	MinQty            string `json:"minQty"`
-	MaxQty            string `json:"maxQty"`
-	Tradability       string `json:"tradability"`
-	TokenizedAsset    string `json:"tokenizedAsset"`
+	Symbol                string `json:"symbol"`
+	Tradability           string `json:"tradability"`
+	TradabilityUpdateTime int64  `json:"tradabilityUpdateTime"`
+	OvernightSupported    bool   `json:"overnightSupported"`
+	Fractionable          bool   `json:"fractionable"`
+	FractionableEh        bool   `json:"fractionableEh"`
+	ExtendedSession       bool   `json:"extendedSession"`
+	MaxNumOrders          int    `json:"maxNumOrders"`
+	StepSize              string `json:"stepSize"`
+	MultiplierUp          string `json:"multiplierUp"`
+	MultiplierDown        string `json:"multiplierDown"`
+	MaxQty                string `json:"maxQty"`
+	MinQty                string `json:"minQty"`
+	MinNotional           string `json:"minNotional"`
+	MaxNotional           string `json:"maxNotional"`
+	ListingTime           int64  `json:"listingTime"`
+	DelistingTime         *int64 `json:"delistingTime"`
 }
 
 type EquityTokenizedAsset struct {
-	UnderlyingAsset string `json:"underlyingAsset"`
-	TokenizedAsset  string `json:"tokenizedAsset"`
-	Multiplier      string `json:"multiplier"`
-	ConvertEligible bool   `json:"convertEligible"`
-	ConvertEnabled  bool   `json:"convertEnabled"`
-	MultiplierValid bool   `json:"multiplierValid"`
+	AssetCode              string `json:"assetCode"`
+	AssetName              string `json:"assetName"`
+	UnderlyingEquitySymbol string `json:"underlyingEquitySymbol"`
+	Multiplier             string `json:"multiplier"`
+	MultiplierValid        *bool  `json:"multiplierValid"`
+	ConvertEligible        *bool  `json:"convertEligible"`
+	ConvertEnabled         *bool  `json:"convertEnabled"`
+}
+
+// EquityUnsettledBalance 未结算资产（/sapi/v1/equity/unsettled-balance，美股 + 港股按资产合并）。
+type EquityUnsettledBalance struct {
+	Asset           string `json:"asset"`
+	UnsettledAmount string `json:"unsettledAmount"`
+	BtcValuation    string `json:"btcValuation"`
 }
 
 type EquityQuote struct {
 	Symbol    string `json:"symbol"`
 	BidPrice  string `json:"bidPrice"`
 	AskPrice  string `json:"askPrice"`
-	BidQty    string `json:"bidQty"`
-	AskQty    string `json:"askQty"`
-	Time      int64  `json:"time"`
-	EventTime int64  `json:"E"`
+	BidSize   int64  `json:"bidSize"`
+	AskSize   int64  `json:"askSize"`
+	QuoteTime int64  `json:"quoteTime,omitempty"`
 }
 
 // ---------- 下单 / 撤单 ----------
@@ -89,215 +92,112 @@ type EquityOrderResponse struct {
 	Status        string `json:"status"`
 	OrderID       string `json:"orderId"`
 	ClientOrderID string `json:"clientOrderId"`
-	Symbol        string `json:"symbol"`
-	Side          string `json:"side"`
-	OrderType     string `json:"orderType"`
-	Price         string `json:"price"`
-	Quantity      string `json:"quantity"`
 }
 
 type EquityCancelResponse struct {
-	Status        string `json:"status"`
-	OrderID       string `json:"orderId"`
-	ClientOrderID string `json:"clientOrderId"`
-	Symbol        string `json:"symbol"`
+	Status  string `json:"status"`
+	OrderID string `json:"orderId"`
 }
 
 type EquityCancelAllResponse struct {
-	Status        string `json:"status"`
-	CanceledCount int    `json:"canceledCount"`
-	FailedCount   int    `json:"failedCount"`
+	Success bool `json:"success"`
 }
 
 type EquityOrder struct {
-	Symbol                         string         `json:"symbol"`
-	OrderID                        string         `json:"orderId"`
-	ClientOrderID                  string         `json:"clientOrderId"`
-	Side                           string         `json:"side"`
-	OrderType                      string         `json:"orderType"`
-	Status                         string         `json:"status"`
-	Price                          string         `json:"price"`
-	StopPrice                      string         `json:"stopPrice"`
-	LimitPrice                     string         `json:"limitPrice"`
-	AvgFilledPrice                 string         `json:"avgFilledPrice"`
-	Quantity                       string         `json:"quantity"`
-	FilledQuantity                 string         `json:"filledQuantity"`
-	Notional                       string         `json:"notional"`
-	TimeInForce                    string         `json:"timeInForce"`
-	Session                        string         `json:"session"`
-	QuoteAsset                     string         `json:"quoteAsset"`
-	Fee                            string         `json:"fee"`
-	TokenizedAssetSettleWalletType string         `json:"tokenizedAssetSettleWalletType"`
-	Time                           int64          `json:"time"`
-	UpdateTime                     int64          `json:"updateTime"`
-	TradeTime                      int64          `json:"tradeTime"`
-	Trades                         []*EquityTrade `json:"trades,omitempty"`
+	OrderID        string  `json:"orderId"`
+	Symbol         string  `json:"symbol"`
+	Quote          string  `json:"quote"`
+	Side           string  `json:"side"`
+	OrderType      string  `json:"orderType"`
+	LimitPrice     *string `json:"limitPrice"`
+	AvgFilledPrice *string `json:"avgFilledPrice"`
+	Qty            *string `json:"qty"`
+	Notional       *string `json:"notional"`
+	FilledQty      string  `json:"filledQty"`
+	FilledTotal    *string `json:"filledTotal"`
+	Fee            *string `json:"fee"`
+	Session        *string `json:"session"`
+	Status         string  `json:"status"`
+	CreatedAt      int64   `json:"createdAt"`
+	UpdatedAt      int64   `json:"updatedAt"`
+}
+
+type EquityOrderDetail struct {
+	EquityOrder
+	ClientOrderID string              `json:"clientOrderId"`
+	Trades        []*EquityOrderTrade `json:"trades"`
+}
+
+type EquityOrderTrade struct {
+	ExecutionID string `json:"executionId"`
+	ExecutionAt int64  `json:"executionAt"`
+	Price       string `json:"price"`
+	Qty         string `json:"qty"`
 }
 
 type EquityTrade struct {
-	Symbol         string `json:"symbol"`
-	OrderID        string `json:"orderId"`
-	ClientOrderID  string `json:"clientOrderId"`
-	Side           string `json:"side"`
-	Price          string `json:"price"`
-	Quantity       string `json:"quantity"`
-	QuoteQty       string `json:"quoteQty"`
-	Fee            string `json:"fee"`
-	Time           int64  `json:"time"`
-	TradeID        string `json:"tradeId"`
-	TokenizedAsset string `json:"tokenizedAsset"`
+	EquityOrderTrade
+	OrderID   string `json:"orderId"`
+	Symbol    string `json:"symbol"`
+	Quote     string `json:"quote"`
+	Side      string `json:"side"`
+	OrderType string `json:"orderType"`
+	Total     string `json:"total"`
+	UpdatedAt int64  `json:"updatedAt"`
 }
 
 type EquityOrderHistoryResponse struct {
-	Rows       []*EquityOrder `json:"rows"`
-	Total      int            `json:"total"`
-	NextLastId string         `json:"nextLastId"`
-	NextTime   int64          `json:"nextTime"`
+	Total int64          `json:"total"`
+	Page  int            `json:"page"`
+	Size  int            `json:"size"`
+	Rows  []*EquityOrder `json:"rows"`
 }
 
 type EquityTradeHistoryResponse struct {
-	Rows       []*EquityTrade `json:"rows"`
-	Total      int            `json:"total"`
-	NextLastId string         `json:"nextLastId"`
+	Total int64          `json:"total"`
+	Page  int            `json:"page"`
+	Size  int            `json:"size"`
+	Rows  []*EquityTrade `json:"rows"`
 }
-
-// ---------- 代币化 ----------
 
 type EquityTokenizedConvertResponse struct {
 	IssuerRequestID                string `json:"issuerRequestId"`
 	Status                         string `json:"status"`
-	ConvertType                    string `json:"convertType"`
-	UnderlyingAsset                string `json:"underlyingAsset"`
-	TokenizedAsset                 string `json:"tokenizedAsset"`
-	Amount                         string `json:"amount"`
 	TokenizedAssetSettleWalletType string `json:"tokenizedAssetSettleWalletType"`
-	Time                           int64  `json:"time"`
-	UpdateTime                     int64  `json:"updateTime"`
-	ErrorMsg                       string `json:"errorMsg"`
+}
+
+type EquityTokenizedConvertStatus struct {
+	EquityTokenizedConvertResponse
+	UnderlyingAsset       string `json:"underlyingAsset"`
+	UnderlyingAssetAmount string `json:"underlyingAssetAmount"`
+	TokenizedAsset        string `json:"tokenizedAsset"`
+	TokenizedAssetAmount  string `json:"tokenizedAssetAmount"`
+	ConvertType           string `json:"convertType"`
+	CreatedAt             int64  `json:"createdAt"`
+	UpdatedAt             int64  `json:"updatedAt"`
 }
 
 type EquityTokenizedHistoryResponse struct {
-	Rows       []*EquityTokenizedConvertResponse `json:"rows"`
-	NextLastId string                            `json:"nextLastId"`
+	Rows       []*EquityTokenizedConvertStatus `json:"rows"`
+	HasMore    bool                            `json:"hasMore"`
+	NextLastId int64                           `json:"nextLastId"`
 }
 
 type EquityCorpActionRecord struct {
-	Time   int64  `json:"time"`
-	ID     string `json:"id"`
-	Asset  string `json:"asset"`
-	Type   string `json:"type"`
-	Amount string `json:"amount"`
-	Symbol string `json:"symbol"`
-	Remark string `json:"remark"`
+	ID           int64  `json:"id"`
+	UserID       int64  `json:"userId"`
+	AssetCode    string `json:"assetCode"`
+	EventType    string `json:"eventType"`
+	Amount       string `json:"amount"`
+	DBModifyTime int64  `json:"dbModifyTime"`
 }
 
 type EquityCorpActionResponse struct {
-	Rows     []*EquityCorpActionRecord `json:"rows"`
-	NextTime int64                     `json:"nextTime"`
-	NextId   string                    `json:"nextId"`
+	Items    []*EquityCorpActionRecord `json:"items"`
+	NextTime *int64                    `json:"nextTime"`
+	NextId   *int64                    `json:"nextId"`
 }
-
-// ---------- 港股汇率 ----------
-
-type HkEquityFxRate struct {
-	QuoteAsset string `json:"quoteAsset"`
-	BaseAsset  string `json:"baseAsset"`
-	FxRate     string `json:"fxRate"`
-	Time       int64  `json:"time"`
-}
-
-// ---------- 用户数据流 ----------
 
 type EquityListenKey struct {
 	ListenKey string `json:"listenKey"`
-}
-
-type HkEquityWssToken struct {
-	Token     string `json:"token"`
-	ExpiresIn int64  `json:"expiresIn"`
-}
-
-// ---------- WebSocket 事件 ----------
-
-type EquityQuoteEvent struct {
-	Event     string `json:"e"`
-	EventTime int64  `json:"E"`
-	Symbol    string `json:"s"`
-	BidPrice  string `json:"bp"`
-	AskPrice  string `json:"ap"`
-	BidQty    int64  `json:"bs"`
-	AskQty    int64  `json:"as"`
-	Time      int64  `json:"T"`
-}
-
-type EquityPriceRate struct {
-	Symbol       string `json:"s"`
-	Price        string `json:"p"`
-	PrevClose    string `json:"pc"`
-	TradeClose   string `json:"tc"`
-	LastRthClose string `json:"lrc"`
-	PrevRthClose string `json:"prc"`
-}
-
-type EquityPriceEvent struct {
-	Event     string             `json:"e"`
-	EventTime int64              `json:"E"`
-	Rates     []*EquityPriceRate `json:"rates"`
-}
-
-type EquityKlineEvent struct {
-	Event     string   `json:"e"`
-	EventTime int64    `json:"E"`
-	Symbol    string   `json:"s"`
-	Kline     *WsKline `json:"k"`
-}
-
-type EquityCalendarEvent struct {
-	Event     string `json:"e"`
-	EventTime int64  `json:"E"`
-	Symbol    string `json:"s"`
-	Phase     string `json:"phase"`
-	Status    string `json:"status"`
-	Time      int64  `json:"time"`
-}
-
-type EquityTradingStatusEvent struct {
-	Event     string `json:"e"`
-	EventTime int64  `json:"E"`
-	Symbol    string `json:"s"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason"`
-	Time      int64  `json:"time"`
-}
-
-type EquityTradabilityEvent struct {
-	Event       string `json:"e"`
-	EventTime   int64  `json:"E"`
-	Symbol      string `json:"s"`
-	Tradability string `json:"tradability"`
-	Time        int64  `json:"time"`
-}
-
-// EquityOrderReportEvent 订单回报（推送字段为小写枚举；ac 为资产类别，务必按 ac 过滤）。
-type EquityOrderReportEvent struct {
-	Event         string `json:"e"`
-	EventTime     int64  `json:"E"`
-	AssetClass    string `json:"ac"`
-	Symbol        string `json:"b"`
-	OrderID       string `json:"i"`
-	ClientOrderID string `json:"ci"`
-	Side          string `json:"S"`
-	OrderType     string `json:"o"`
-	Status        string `json:"s"`
-	Price         string `json:"p"`
-	StopPrice     string `json:"sp"`
-	Quantity      string `json:"q"`
-	FilledQty     string `json:"fq"`
-	FilledQuote   string `json:"fqv"`
-	TimeInForce   string `json:"f"`
-	Session       string `json:"tif,omitempty"`
-	OddLot        *bool  `json:"ol"`
-	QuoteAsset    string `json:"qa"`
-	Time          int64  `json:"T"`
-	UpdateTime    int64  `json:"E"`
 }

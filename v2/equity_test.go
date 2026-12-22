@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -75,16 +76,16 @@ func TestEquityQuoteEmptyBody(t *testing.T) {
 
 func TestHkEquityQuoteArray(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/sapi/v1/equity-hk/market/quote" {
-			t.Fatalf("path = %s", r.URL.Path)
+		if r.URL.Path != "/sapi/v1/equity-hk/market/quote" || r.URL.Query().Get("symbol") != "00700,00941" || r.URL.Query().Has("symbols") {
+			t.Errorf("request = %s", r.URL)
 		}
-		w.Write([]byte(`[{"symbol":"00700","bidPrice":"400","askPrice":"401"}]`))
+		w.Write([]byte(`[{"symbol":"00700","bidPrice":"400","askPrice":"401","bidSize":1000,"askSize":500,"quoteTime":1790000000000}]`))
 	}))
 	defer srv.Close()
 	c := NewClient("k", "s")
 	c.BaseURL = srv.URL
-	res, err := c.NewHkEquityQuoteService().Symbol("00700").Do(context.Background())
-	if err != nil || len(res) != 1 || res[0].Symbol != "00700" {
+	res, err := c.NewHkEquityQuoteService().Symbols([]string{"00700", "00941"}).Do(context.Background())
+	if err != nil || len(res) != 1 || res[0].Symbol != "00700" || res[0].BidSize != 1000 || res[0].AskSize != 500 || res[0].QuoteTime != 1790000000000 {
 		t.Fatalf("got %v, %v", res, err)
 	}
 }
@@ -112,6 +113,43 @@ func TestEquityStreamNames(t *testing.T) {
 	}
 }
 
+func TestEquityUnsettledBalance(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sapi/v1/equity/unsettled-balance" {
+			t.Fatalf("path = %s", r.URL.Path)
+		}
+		w.Write([]byte(`[{"asset":"USDC","unsettledAmount":"4104.83","btcValuation":"0.04104830"}]`))
+	}))
+	defer srv.Close()
+	c := NewClient("k", "s")
+	c.BaseURL = srv.URL
+	res, err := c.NewEquityUnsettledBalanceService().Do(context.Background())
+	if err != nil || len(res) != 1 || res[0].Asset != "USDC" || res[0].UnsettledAmount != "4104.83" {
+		t.Fatalf("got %v, %v", res, err)
+	}
+}
+
+func TestEquityExchangeInfoFields(t *testing.T) {
+	var info EquityExchangeInfo
+	raw := `{"timezone":"UTC","symbols":[{"symbol":"AAPL","tradability":"BUY_SELL","tradabilityUpdateTime":1,"overnightSupported":true,"fractionable":true,"fractionableEh":true,"extendedSession":true,"maxNumOrders":200,"stepSize":"0.000000001","multiplierUp":"1.1000","multiplierDown":"0.9000","maxQty":"1000000","minQty":"0.001","minNotional":"5","maxNotional":"1000000","listingTime":2,"delistingTime":3}]}`
+	if err := json.Unmarshal([]byte(raw), &info); err != nil {
+		t.Fatal(err)
+	}
+	s := info.Symbols[0]
+	if s.Tradability != "BUY_SELL" || !s.OvernightSupported || !s.Fractionable || !s.ExtendedSession ||
+		s.MaxNumOrders != 200 || s.StepSize != "0.000000001" || s.MinNotional != "5" || s.ListingTime != 2 || s.DelistingTime == nil || *s.DelistingTime != 3 {
+		t.Fatalf("symbol = %+v", s)
+	}
+	var assets []*EquityTokenizedAsset
+	raw = `[{"assetCode":"AAPLB","assetName":"Apple (bStocks)","underlyingEquitySymbol":"AAPL","multiplier":"1","multiplierValid":true,"convertEligible":true,"convertEnabled":true}]`
+	if err := json.Unmarshal([]byte(raw), &assets); err != nil {
+		t.Fatal(err)
+	}
+	if assets[0].AssetCode != "AAPLB" || assets[0].UnderlyingEquitySymbol != "AAPL" || assets[0].ConvertEnabled == nil || !*assets[0].ConvertEnabled {
+		t.Fatalf("asset = %+v", assets[0])
+	}
+}
+
 func TestWsEquityHandlerDispatch(t *testing.T) {
 	var gotQuote *EquityQuoteEvent
 	var gotOrder *EquityOrderReportEvent
@@ -123,9 +161,34 @@ func TestWsEquityHandlerDispatch(t *testing.T) {
 	if gotQuote == nil || gotQuote.Symbol != "AAPL" || gotQuote.BidPrice != "182.50" {
 		t.Fatalf("quote = %+v", gotQuote)
 	}
-	h.Dispatch([]byte(`{"e":"orderReport","ac":"hk_equity","b":"00700","i":"o1","s":"filled","ol":null}`))
-	if gotOrder == nil || gotOrder.AssetClass != "hk_equity" || gotOrder.OrderID != "o1" || gotOrder.OddLot != nil {
+	h.Dispatch([]byte(`{"e":"orderReport","ac":"hk_equity","b":"00700","i":"o1","s":"filled","ol":null,"x":"ORDER_TERMINAL","T":10,"U":11}`))
+	if gotOrder == nil || gotOrder.AssetClass != "hk_equity" || gotOrder.OrderID != "o1" || gotOrder.OddLot != nil ||
+		gotOrder.ReportType != "ORDER_TERMINAL" || gotOrder.UpdateTime != 11 || gotOrder.Time != 10 {
 		t.Fatalf("order = %+v", gotOrder)
+	}
+	gotOrder = nil
+	h.Dispatch([]byte(`{"e":"orderReportV3","ac":"hk_equity","b":"00700","i":"o2","s":"new"}`))
+	if gotOrder == nil || gotOrder.OrderID != "o2" {
+		t.Fatalf("v3 order = %+v", gotOrder)
+	}
+	var gotCal *EquityCalendarEvent
+	h.OnCalendar = func(e *EquityCalendarEvent) { gotCal = e }
+	h.Dispatch([]byte(`{"e":"calendar","from":"PRE_MARKET","to":"MARKET_OPEN","ts":1797863403844}`))
+	if gotCal == nil || gotCal.From != "PRE_MARKET" || gotCal.To != "MARKET_OPEN" || gotCal.Ts != 1797863403844 {
+		t.Fatalf("calendar = %+v", gotCal)
+	}
+	var gotTrad *EquityTradabilityEvent
+	h.OnTradability = func(e *EquityTradabilityEvent) { gotTrad = e }
+	h.Dispatch([]byte(`{"e":"tradability","symbol":"AAPL","assetCode":"EQ_AAPL","tradability":"BUY_SELL","t":1712345678000}`))
+	if gotTrad == nil || gotTrad.Symbol != "AAPL" || gotTrad.AssetCode != "EQ_AAPL" || gotTrad.Tradability != "BUY_SELL" || gotTrad.Time != 1712345678000 {
+		t.Fatalf("tradability = %+v", gotTrad)
+	}
+	var gotTS *EquityTradingStatusEvent
+	h.OnTradingStatus = func(e *EquityTradingStatusEvent) { gotTS = e }
+	h.Dispatch([]byte(`{"e":"tradingStatus","symbol":"AAPL","assetCode":"EQ_AAPL","status":"TRADING_HALTED","msg":"MATERIAL_NEWS","time":1614021300000,"z":"C","tradability":"NONE"}`))
+	if gotTS == nil || gotTS.Symbol != "AAPL" || gotTS.AssetCode != "EQ_AAPL" || gotTS.Status != "TRADING_HALTED" ||
+		gotTS.Msg != "MATERIAL_NEWS" || gotTS.Time != 1614021300000 || gotTS.Tape != "C" || gotTS.Tradability != "NONE" {
+		t.Fatalf("tradingStatus = %+v", gotTS)
 	}
 }
 

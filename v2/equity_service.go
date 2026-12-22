@@ -3,6 +3,7 @@ package binance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 )
@@ -208,32 +209,19 @@ func (c *Client) NewEquityCancelOrderService() *EquityCancelOrderService {
 }
 
 type EquityCancelOrderService struct {
-	c             *Client
-	symbol        string
-	orderId       string
-	clientOrderId string
+	c       *Client
+	orderId string
 }
 
-func (s *EquityCancelOrderService) Symbol(v string) *EquityCancelOrderService { s.symbol = v; return s }
 func (s *EquityCancelOrderService) OrderId(v string) *EquityCancelOrderService {
 	s.orderId = v
-	return s
-}
-func (s *EquityCancelOrderService) ClientOrderId(v string) *EquityCancelOrderService {
-	s.clientOrderId = v
 	return s
 }
 
 func (s *EquityCancelOrderService) Do(ctx context.Context, opts ...RequestOption) (res *EquityCancelResponse, err error) {
 	r := &request{method: http.MethodPost, endpoint: "/sapi/v1/equity/order/cancel", secType: secTypeSigned}
-	if s.symbol != "" {
-		r.setParam("symbol", s.symbol)
-	}
 	if s.orderId != "" {
 		r.setParam("orderId", s.orderId)
-	}
-	if s.clientOrderId != "" {
-		r.setParam("clientOrderId", s.clientOrderId)
 	}
 	data, err := s.c.callAPI(ctx, r, opts...)
 	if err != nil {
@@ -270,17 +258,11 @@ func (c *Client) NewEquityOpenOrdersService() *EquityOpenOrdersService {
 }
 
 type EquityOpenOrdersService struct {
-	c      *Client
-	symbol string
+	c *Client
 }
-
-func (s *EquityOpenOrdersService) Symbol(v string) *EquityOpenOrdersService { s.symbol = v; return s }
 
 func (s *EquityOpenOrdersService) Do(ctx context.Context, opts ...RequestOption) (res []*EquityOrder, err error) {
 	r := &request{method: http.MethodGet, endpoint: "/sapi/v1/equity/order/open-orders", secType: secTypeSigned}
-	if s.symbol != "" {
-		r.setParam("symbol", s.symbol)
-	}
 	data, err := s.c.callAPI(ctx, r, opts...)
 	if err != nil {
 		return nil, err
@@ -303,8 +285,8 @@ type EquityOrderHistoryService struct {
 	status    string
 	startTime int64
 	endTime   int64
-	limit     int
-	lastId    string
+	size      int
+	current   int
 }
 
 func (s *EquityOrderHistoryService) Symbol(v string) *EquityOrderHistoryService {
@@ -328,9 +310,10 @@ func (s *EquityOrderHistoryService) EndTime(v int64) *EquityOrderHistoryService 
 	s.endTime = v
 	return s
 }
-func (s *EquityOrderHistoryService) Limit(v int) *EquityOrderHistoryService { s.limit = v; return s }
-func (s *EquityOrderHistoryService) LastId(v string) *EquityOrderHistoryService {
-	s.lastId = v
+func (s *EquityOrderHistoryService) Limit(v int) *EquityOrderHistoryService { return s.Size(v) }
+func (s *EquityOrderHistoryService) Size(v int) *EquityOrderHistoryService  { s.size = v; return s }
+func (s *EquityOrderHistoryService) Current(v int) *EquityOrderHistoryService {
+	s.current = v
 	return s
 }
 
@@ -346,7 +329,7 @@ func (s *EquityOrderHistoryService) Do(ctx context.Context, opts ...RequestOptio
 		r.setParam("side", s.side)
 	}
 	if s.status != "" {
-		r.setParam("status", s.status)
+		r.setParam("orderStatus", s.status)
 	}
 	if s.startTime > 0 {
 		r.setParam("startTime", s.startTime)
@@ -354,11 +337,11 @@ func (s *EquityOrderHistoryService) Do(ctx context.Context, opts ...RequestOptio
 	if s.endTime > 0 {
 		r.setParam("endTime", s.endTime)
 	}
-	if s.limit > 0 {
-		r.setParam("limit", s.limit)
+	if s.size > 0 {
+		r.setParam("size", s.size)
 	}
-	if s.lastId != "" {
-		r.setParam("lastId", s.lastId)
+	if s.current > 0 {
+		r.setParam("current", s.current)
 	}
 	data, err := s.c.callAPI(ctx, r, opts...)
 	if err != nil {
@@ -377,12 +360,10 @@ func (c *Client) NewEquityOrderDetailService() *EquityOrderDetailService {
 
 type EquityOrderDetailService struct {
 	c             *Client
-	symbol        string
 	orderId       string
 	clientOrderId string
 }
 
-func (s *EquityOrderDetailService) Symbol(v string) *EquityOrderDetailService { s.symbol = v; return s }
 func (s *EquityOrderDetailService) OrderId(v string) *EquityOrderDetailService {
 	s.orderId = v
 	return s
@@ -392,11 +373,8 @@ func (s *EquityOrderDetailService) ClientOrderId(v string) *EquityOrderDetailSer
 	return s
 }
 
-func (s *EquityOrderDetailService) Do(ctx context.Context, opts ...RequestOption) (res *EquityOrder, err error) {
+func (s *EquityOrderDetailService) Do(ctx context.Context, opts ...RequestOption) (res *EquityOrderDetail, err error) {
 	r := &request{method: http.MethodGet, endpoint: "/sapi/v1/equity/order/detail", secType: secTypeSigned}
-	if s.symbol != "" {
-		r.setParam("symbol", s.symbol)
-	}
 	if s.orderId != "" {
 		r.setParam("orderId", s.orderId)
 	}
@@ -407,7 +385,7 @@ func (s *EquityOrderDetailService) Do(ctx context.Context, opts ...RequestOption
 	if err != nil {
 		return nil, err
 	}
-	res = new(EquityOrder)
+	res = new(EquityOrderDetail)
 	if err = json.Unmarshal(data, res); err != nil {
 		return nil, err
 	}
@@ -425,8 +403,8 @@ type EquityTradeHistoryService struct {
 	orderId   string
 	startTime int64
 	endTime   int64
-	limit     int
-	lastId    string
+	size      int
+	current   int
 }
 
 func (s *EquityTradeHistoryService) Symbol(v string) *EquityTradeHistoryService {
@@ -446,9 +424,10 @@ func (s *EquityTradeHistoryService) EndTime(v int64) *EquityTradeHistoryService 
 	s.endTime = v
 	return s
 }
-func (s *EquityTradeHistoryService) Limit(v int) *EquityTradeHistoryService { s.limit = v; return s }
-func (s *EquityTradeHistoryService) LastId(v string) *EquityTradeHistoryService {
-	s.lastId = v
+func (s *EquityTradeHistoryService) Limit(v int) *EquityTradeHistoryService { return s.Size(v) }
+func (s *EquityTradeHistoryService) Size(v int) *EquityTradeHistoryService  { s.size = v; return s }
+func (s *EquityTradeHistoryService) Current(v int) *EquityTradeHistoryService {
+	s.current = v
 	return s
 }
 
@@ -469,11 +448,11 @@ func (s *EquityTradeHistoryService) Do(ctx context.Context, opts ...RequestOptio
 	if s.endTime > 0 {
 		r.setParam("endTime", s.endTime)
 	}
-	if s.limit > 0 {
-		r.setParam("limit", s.limit)
+	if s.size > 0 {
+		r.setParam("size", s.size)
 	}
-	if s.lastId != "" {
-		r.setParam("lastId", s.lastId)
+	if s.current > 0 {
+		r.setParam("current", s.current)
 	}
 	data, err := s.c.callAPI(ctx, r, opts...)
 	if err != nil {
@@ -518,7 +497,7 @@ func (s *EquityTokenizedMintService) TokenizedAssetSettleWalletType(v string) *E
 func (s *EquityTokenizedMintService) Do(ctx context.Context, opts ...RequestOption) (res *EquityTokenizedConvertResponse, err error) {
 	r := &request{method: http.MethodPost, endpoint: "/sapi/v1/equity/tokenized/mint", secType: secTypeSigned}
 	r.setParam("underlyingAsset", s.underlyingAsset)
-	r.setParam("quantity", s.quantity)
+	r.setParam("underlyingAssetAmount", s.quantity)
 	if s.clientOrderId != "" {
 		r.setParam("clientOrderId", s.clientOrderId)
 	}
@@ -568,7 +547,7 @@ func (s *EquityTokenizedRedeemService) TokenizedAssetSettleWalletType(v string) 
 func (s *EquityTokenizedRedeemService) Do(ctx context.Context, opts ...RequestOption) (res *EquityTokenizedConvertResponse, err error) {
 	r := &request{method: http.MethodPost, endpoint: "/sapi/v1/equity/tokenized/redeem", secType: secTypeSigned}
 	r.setParam("tokenizedAsset", s.tokenizedAsset)
-	r.setParam("quantity", s.quantity)
+	r.setParam("tokenizedAssetAmount", s.quantity)
 	if s.clientOrderId != "" {
 		r.setParam("clientOrderId", s.clientOrderId)
 	}
@@ -605,7 +584,7 @@ func (s *EquityTokenizedConvertStatusService) ConvertType(v string) *EquityToken
 	return s
 }
 
-func (s *EquityTokenizedConvertStatusService) Do(ctx context.Context, opts ...RequestOption) (res *EquityTokenizedConvertResponse, err error) {
+func (s *EquityTokenizedConvertStatusService) Do(ctx context.Context, opts ...RequestOption) (res *EquityTokenizedConvertStatus, err error) {
 	r := &request{method: http.MethodGet, endpoint: "/sapi/v1/equity/tokenized/convert-status", secType: secTypeSigned}
 	if s.issuerRequestId != "" {
 		r.setParam("issuerRequestId", s.issuerRequestId)
@@ -617,7 +596,7 @@ func (s *EquityTokenizedConvertStatusService) Do(ctx context.Context, opts ...Re
 	if err != nil {
 		return nil, err
 	}
-	res = new(EquityTokenizedConvertResponse)
+	res = new(EquityTokenizedConvertStatus)
 	if err = json.Unmarshal(data, res); err != nil {
 		return nil, err
 	}
@@ -629,18 +608,13 @@ func (c *Client) NewEquityTokenizedHistoryService() *EquityTokenizedHistoryServi
 }
 
 type EquityTokenizedHistoryService struct {
-	c           *Client
-	convertType string
-	startTime   int64
-	endTime     int64
-	limit       int
-	lastId      string
+	c         *Client
+	startTime int64
+	endTime   int64
+	limit     int
+	lastId    string
 }
 
-func (s *EquityTokenizedHistoryService) ConvertType(v string) *EquityTokenizedHistoryService {
-	s.convertType = v
-	return s
-}
 func (s *EquityTokenizedHistoryService) StartTime(v int64) *EquityTokenizedHistoryService {
 	s.startTime = v
 	return s
@@ -649,6 +623,8 @@ func (s *EquityTokenizedHistoryService) EndTime(v int64) *EquityTokenizedHistory
 	s.endTime = v
 	return s
 }
+func (s *EquityTokenizedHistoryService) Size(v int) *EquityTokenizedHistoryService { return s.Limit(v) }
+
 func (s *EquityTokenizedHistoryService) Limit(v int) *EquityTokenizedHistoryService {
 	s.limit = v
 	return s
@@ -660,9 +636,6 @@ func (s *EquityTokenizedHistoryService) LastId(v string) *EquityTokenizedHistory
 
 func (s *EquityTokenizedHistoryService) Do(ctx context.Context, opts ...RequestOption) (res *EquityTokenizedHistoryResponse, err error) {
 	r := &request{method: http.MethodGet, endpoint: "/sapi/v1/equity/tokenized/history", secType: secTypeSigned}
-	if s.convertType != "" {
-		r.setParam("convertType", s.convertType)
-	}
 	if s.startTime > 0 {
 		r.setParam("startTime", s.startTime)
 	}
@@ -670,7 +643,7 @@ func (s *EquityTokenizedHistoryService) Do(ctx context.Context, opts ...RequestO
 		r.setParam("endTime", s.endTime)
 	}
 	if s.limit > 0 {
-		r.setParam("limit", s.limit)
+		r.setParam("size", s.limit)
 	}
 	if s.lastId != "" {
 		r.setParam("lastId", s.lastId)
@@ -687,13 +660,20 @@ func (s *EquityTokenizedHistoryService) Do(ctx context.Context, opts ...RequestO
 }
 
 func (c *Client) NewEquityCorpActionHistoryService() *EquityCorpActionHistoryService {
-	return &EquityCorpActionHistoryService{c: c}
+	return &EquityCorpActionHistoryService{c: c, endpoint: "/sapi/v1/equity/corp-action/history", limit: 20}
+}
+
+type BStocksCorpActionHistoryService = EquityCorpActionHistoryService
+
+func (c *Client) NewBStocksCorpActionHistoryService() *BStocksCorpActionHistoryService {
+	return &BStocksCorpActionHistoryService{c: c, endpoint: "/sapi/v1/bstocks/corp-action/history", limit: 20}
 }
 
 type EquityCorpActionHistoryService struct {
 	c        *Client
+	endpoint string
 	limit    int
-	lastTime int64
+	lastTime *int64
 	lastId   string
 }
 
@@ -702,7 +682,7 @@ func (s *EquityCorpActionHistoryService) Limit(v int) *EquityCorpActionHistorySe
 	return s
 }
 func (s *EquityCorpActionHistoryService) LastTime(v int64) *EquityCorpActionHistoryService {
-	s.lastTime = v
+	s.lastTime = &v
 	return s
 }
 func (s *EquityCorpActionHistoryService) LastId(v string) *EquityCorpActionHistoryService {
@@ -711,61 +691,21 @@ func (s *EquityCorpActionHistoryService) LastId(v string) *EquityCorpActionHisto
 }
 
 func (s *EquityCorpActionHistoryService) Do(ctx context.Context, opts ...RequestOption) (res *EquityCorpActionResponse, err error) {
-	r := &request{method: http.MethodGet, endpoint: "/sapi/v1/equity/corp-action/history", secType: secTypeSigned}
-	if s.limit > 0 {
-		r.setParam("limit", s.limit)
+	if s.limit < 1 || s.limit > 100 {
+		return nil, &equityUsageError{"limit must be between 1 and 100"}
 	}
-	if s.lastTime > 0 {
-		r.setParam("lastTime", s.lastTime)
+	if (s.lastTime == nil) != (s.lastId == "") {
+		return nil, &equityUsageError{"lastTime and lastId must be provided together"}
 	}
-	if s.lastId != "" {
-		r.setParam("lastId", s.lastId)
-	}
-	data, err := s.c.callAPI(ctx, r, opts...)
-	if err != nil {
-		return nil, err
-	}
-	res = new(EquityCorpActionResponse)
-	if err = json.Unmarshal(data, res); err != nil {
-		return nil, err
-	}
-	return res, nil
-}
-
-func (c *Client) NewBStocksCorpActionHistoryService() *BStocksCorpActionHistoryService {
-	return &BStocksCorpActionHistoryService{c: c}
-}
-
-type BStocksCorpActionHistoryService struct {
-	c        *Client
-	limit    int
-	lastTime int64
-	lastId   string
-}
-
-func (s *BStocksCorpActionHistoryService) Limit(v int) *BStocksCorpActionHistoryService {
-	s.limit = v
-	return s
-}
-func (s *BStocksCorpActionHistoryService) LastTime(v int64) *BStocksCorpActionHistoryService {
-	s.lastTime = v
-	return s
-}
-func (s *BStocksCorpActionHistoryService) LastId(v string) *BStocksCorpActionHistoryService {
-	s.lastId = v
-	return s
-}
-
-func (s *BStocksCorpActionHistoryService) Do(ctx context.Context, opts ...RequestOption) (res *EquityCorpActionResponse, err error) {
-	r := &request{method: http.MethodGet, endpoint: "/sapi/v1/bstocks/corp-action/history", secType: secTypeSigned}
-	if s.limit > 0 {
-		r.setParam("limit", s.limit)
-	}
-	if s.lastTime > 0 {
-		r.setParam("lastTime", s.lastTime)
-	}
-	if s.lastId != "" {
-		r.setParam("lastId", s.lastId)
+	r := &request{method: http.MethodGet, endpoint: s.endpoint, secType: secTypeSigned}
+	r.setParam("limit", s.limit)
+	if s.lastTime != nil {
+		id, err := strconv.ParseInt(s.lastId, 10, 64)
+		if err != nil || id < 1 || *s.lastTime < 0 {
+			return nil, &equityUsageError{"invalid corporate action cursor"}
+		}
+		r.setParam("lastTime", *s.lastTime)
+		r.setParam("lastId", id)
 	}
 	data, err := s.c.callAPI(ctx, r, opts...)
 	if err != nil {
@@ -776,6 +716,22 @@ func (s *BStocksCorpActionHistoryService) Do(ctx context.Context, opts ...Reques
 		return nil, err
 	}
 	return res, nil
+}
+
+func equityDisclaimerResult(data []byte, err error) error {
+	if err != nil {
+		return err
+	}
+	var result struct {
+		Success bool `json:"success"`
+	}
+	if err = json.Unmarshal(data, &result); err != nil {
+		return err
+	}
+	if !result.Success {
+		return errors.New("equity disclaimer was not accepted")
+	}
+	return nil
 }
 
 func (c *Client) NewEquityDisclaimerService() *EquityDisclaimerService {
@@ -786,8 +742,26 @@ type EquityDisclaimerService struct{ c *Client }
 
 func (s *EquityDisclaimerService) Do(ctx context.Context, opts ...RequestOption) (err error) {
 	r := &request{method: http.MethodPost, endpoint: "/sapi/v1/equity/account/disclaimer", secType: secTypeSigned}
-	_, err = s.c.callAPI(ctx, r, opts...)
-	return err
+	return equityDisclaimerResult(s.c.callAPI(ctx, r, opts...))
+}
+
+// EquityUnsettledBalanceService 查询未结算资产（美股 + 港股按资产合并，仅返回非 equity 资产）。
+type EquityUnsettledBalanceService struct{ c *Client }
+
+func (c *Client) NewEquityUnsettledBalanceService() *EquityUnsettledBalanceService {
+	return &EquityUnsettledBalanceService{c: c}
+}
+
+func (s *EquityUnsettledBalanceService) Do(ctx context.Context, opts ...RequestOption) (res []*EquityUnsettledBalance, err error) {
+	r := &request{method: http.MethodGet, endpoint: "/sapi/v1/equity/unsettled-balance", secType: secTypeSigned}
+	data, err := s.c.callAPI(ctx, r, opts...)
+	if err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(data, &res); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func (c *Client) NewEquityListenKeyService() *EquityListenKeyService {
@@ -797,7 +771,8 @@ func (c *Client) NewEquityListenKeyService() *EquityListenKeyService {
 type EquityListenKeyService struct{ c *Client }
 
 func (s *EquityListenKeyService) Do(ctx context.Context, opts ...RequestOption) (res *EquityListenKey, err error) {
-	r := &request{method: http.MethodPost, endpoint: "/sapi/v1/equity/listenKey", secType: secTypeSigned}
+	r := &request{method: http.MethodPost, endpoint: "/sapi/v1/equity/listenKey", secType: secTypeAPIKey}
+	r.setParam(timestampKey, currentTimestamp()-s.c.TimeOffset)
 	data, err := s.c.callAPI(ctx, r, opts...)
 	if err != nil {
 		return nil, err

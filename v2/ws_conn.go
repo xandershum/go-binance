@@ -1,14 +1,17 @@
 package binance
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/adshao/go-binance/v2/common"
 	"github.com/gorilla/websocket"
 )
 
@@ -272,24 +275,41 @@ func wsServeWithConn(endpoint string, unwrap bool, handler WsHandler, errHandler
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	c.SetReadLimit(655350)
-	doneC = make(chan struct{}, 1)
-	stopC = make(chan struct{}, 1)
+	return wsReadWithConn(c, unwrap, handler, errHandler, nil)
+}
+
+const wsConnReadLimit = 655350
+
+func wsReadWithConn(c *websocket.Conn, unwrap bool, handler WsHandler, errHandler ErrHandler, pending [][]byte) (*websocket.Conn, chan struct{}, chan struct{}, error) {
+	c.SetReadLimit(wsConnReadLimit)
+	doneC := make(chan struct{}, 1)
+	stopC := make(chan struct{}, 1)
 	go func() {
 		defer close(doneC)
-		silent := false
+		defer c.Close()
+		// 与现货 wsServe 一致：开启 keepalive（回复 pong，长时间无服务端 ping 时主动断开）。
+		if WebsocketKeepalive {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			keepAliveWithPong(ctx, c, WebsocketTimeout)
+		}
+		var silent int32
 		go func() {
 			select {
 			case <-stopC:
-				silent = true
+				atomic.StoreInt32(&silent, 1)
+				c.Close()
 			case <-doneC:
 			}
-			c.Close()
 		}()
+		for _, message := range pending {
+			handler(message)
+		}
+		pending = nil
 		for {
 			_, message, readErr := c.ReadMessage()
 			if readErr != nil {
-				if !silent {
+				if atomic.LoadInt32(&silent) == 0 && errHandler != nil {
 					errHandler(readErr)
 				}
 				return
@@ -297,7 +317,9 @@ func wsServeWithConn(endpoint string, unwrap bool, handler WsHandler, errHandler
 			if unwrap {
 				data, parseErr := parseCombinedMessage(message)
 				if parseErr != nil {
-					errHandler(parseErr)
+					if errHandler != nil {
+						errHandler(parseErr)
+					}
 					continue
 				}
 				if data == nil {
@@ -312,8 +334,10 @@ func wsServeWithConn(endpoint string, unwrap bool, handler WsHandler, errHandler
 }
 
 type combinedStreamMessage struct {
-	Stream string          `json:"stream"`
-	Data   json.RawMessage `json:"data"`
+	common.APIError
+	Error  *common.APIError `json:"error"`
+	Stream string           `json:"stream"`
+	Data   json.RawMessage  `json:"data"`
 }
 
 // parseCombinedMessage 取出 combined stream 的 data；RPC 确认帧（无 data）返回 nil。
@@ -321,6 +345,12 @@ func parseCombinedMessage(message []byte) ([]byte, error) {
 	var msg combinedStreamMessage
 	if err := json.Unmarshal(message, &msg); err != nil {
 		return nil, err
+	}
+	if msg.Error != nil {
+		return nil, msg.Error
+	}
+	if msg.Code != 0 {
+		return nil, &msg.APIError
 	}
 	if len(msg.Data) == 0 || string(msg.Data) == "null" {
 		return nil, nil
@@ -336,16 +366,23 @@ type wsRPCRequest struct {
 	Id     int64    `json:"id"`
 }
 
-var wsRPCWriteLocks sync.Map // *websocket.Conn -> *sync.Mutex
+// 仅在写入期间持有连接引用，断线后无需管理锁的生命周期。
+var wsRPCWriteLocks sync.Map // *websocket.Conn -> chan struct{}
 
 func wsRPCWrite(c *websocket.Conn, payload interface{}) error {
 	if c == nil {
 		return fmt.Errorf("股票 WebSocket 未连接")
 	}
-	muAny, _ := wsRPCWriteLocks.LoadOrStore(c, &sync.Mutex{})
-	mu := muAny.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	done := make(chan struct{})
+	for {
+		previous, busy := wsRPCWriteLocks.LoadOrStore(c, done)
+		if !busy {
+			break
+		}
+		<-previous.(chan struct{})
+	}
+	defer close(done)
+	defer wsRPCWriteLocks.Delete(c)
 	return c.WriteJSON(payload)
 }
 

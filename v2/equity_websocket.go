@@ -2,7 +2,10 @@ package binance
 
 import (
 	"encoding/json"
+	"fmt"
+	"time"
 
+	"github.com/adshao/go-binance/v2/common"
 	"github.com/gorilla/websocket"
 )
 
@@ -62,23 +65,83 @@ func WsEquityServeWithProxy(streams []string, handler WsHandler, errHandler ErrH
 // WsHkEquityMarketServe 连接港股行情流：裸 /ws 连接 -> AUTHENTICATE -> SUBSCRIBE。
 // 返回的连接可用于后续动态订阅（已认证，无需重复 AUTHENTICATE）。
 func WsHkEquityMarketServe(token string, streams []string, handler WsHandler, errHandler ErrHandler) (c *websocket.Conn, doneC, stopC chan struct{}, err error) {
-	c, doneC, stopC, err = wsServeStreams(EquityWsBaseURL, nil, handler, errHandler, nil)
+	return wsHkEquityMarketServe(EquityWsBaseURL+"/ws", token, streams, handler, errHandler)
+}
+
+func wsHkEquityMarketServe(endpoint, token string, streams []string, handler WsHandler, errHandler ErrHandler) (*websocket.Conn, chan struct{}, chan struct{}, error) {
+	c, _, err := newWsDialer(nil).Dial(endpoint, nil)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err = WsAuthenticate(c, token); err != nil {
-		close(stopC)
-		<-doneC
+	c.SetReadLimit(wsConnReadLimit)
+	pending, err := hkEquityHandshake(c, token, streams)
+	if err != nil {
+		c.Close()
 		return nil, nil, nil, err
 	}
+	return wsReadWithConn(c, false, handler, errHandler, pending)
+}
+
+// 鉴权和初始订阅确认之前，只有本函数读取连接。
+func hkEquityHandshake(c *websocket.Conn, token string, streams []string) ([][]byte, error) {
+	var pending [][]byte
+	remaining := wsConnReadLimit
+	requests := []wsRPCRequest{{Method: "AUTHENTICATE", Params: []string{token}, Id: 1}}
 	if len(streams) > 0 {
-		if err = WsSubscribe(c, streams); err != nil {
-			close(stopC)
-			<-doneC
-			return nil, nil, nil, err
+		requests = append(requests, wsRPCRequest{Method: "SUBSCRIBE", Params: streams, Id: 2})
+	}
+	for _, req := range requests {
+		deadline := time.Now().Add(WebsocketTimeoutReadWriteConnection)
+		if err := c.SetReadDeadline(deadline); err != nil {
+			return nil, err
+		}
+		if err := c.SetWriteDeadline(deadline); err != nil {
+			return nil, err
+		}
+		if err := c.WriteJSON(req); err != nil {
+			return nil, err
+		}
+		for {
+			_, data, err := c.ReadMessage()
+			if err != nil {
+				return nil, err
+			}
+			var ack struct {
+				common.APIError
+				Error     *common.APIError `json:"error"`
+				ID        int64            `json:"id"`
+				Result    json.RawMessage  `json:"result"`
+				Event     string           `json:"e"`
+				EventTime int64            `json:"E"`
+			}
+			if err := json.Unmarshal(data, &ack); err != nil {
+				return nil, err
+			}
+			if ack.Error != nil {
+				return nil, ack.Error
+			}
+			if ack.Code != 0 {
+				return nil, &ack.APIError
+			}
+			if ack.Event != "" {
+				// 确认前到达的行情交给读协程按序分发，避免回调阻塞握手。
+				remaining -= len(data)
+				if remaining < 0 {
+					return nil, websocket.ErrReadLimit
+				}
+				pending = append(pending, data)
+				continue
+			}
+			if ack.ID != req.Id || len(ack.Result) == 0 || string(ack.Result) == "false" {
+				return nil, fmt.Errorf("invalid %s acknowledgement", req.Method)
+			}
+			break
 		}
 	}
-	return c, doneC, stopC, nil
+	if err := c.SetWriteDeadline(time.Time{}); err != nil {
+		return nil, err
+	}
+	return pending, c.SetReadDeadline(time.Time{})
 }
 
 // WsEquityUserDataServe 订阅股票订单回报流。
@@ -123,7 +186,24 @@ func (h *WsEquityHandler) Dispatch(message []byte) {
 	}
 	var eventType string
 	if raw, ok := head["e"]; ok {
-		_ = json.Unmarshal(raw, &eventType)
+		if !h.unmarshal(raw, &eventType) {
+			return
+		}
+	} else if h.OnError != nil {
+		if _, ok := head["code"]; ok {
+			var apiErr common.APIError
+			if h.unmarshal(message, &apiErr) && apiErr.Code != 0 {
+				h.OnError(&apiErr)
+				return
+			}
+		}
+		if raw, ok := head["error"]; ok && string(raw) != "null" {
+			var apiErr common.APIError
+			if h.unmarshal(raw, &apiErr) {
+				h.OnError(&apiErr)
+			}
+			return
+		}
 	}
 	switch eventType {
 	case "quote":
@@ -158,7 +238,7 @@ func (h *WsEquityHandler) Dispatch(message []byte) {
 		if h.unmarshal(message, &ev) && h.OnTradability != nil {
 			h.OnTradability(&ev)
 		}
-	case "orderReport":
+	case "orderReport", "orderReportV2", "orderReportV3":
 		var ev EquityOrderReportEvent
 		if h.unmarshal(message, &ev) && h.OnOrderReport != nil {
 			h.OnOrderReport(&ev)
